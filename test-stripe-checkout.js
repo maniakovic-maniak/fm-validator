@@ -9,7 +9,7 @@ process.env.PROMO_DATA_DIR = path.join(root, 'promos');
 const Stripe = require('stripe');
 const { createCheckoutStore } = require('./src/utils/checkout-store');
 const { createOrderStore } = require('./src/utils/order-store');
-const { createStripeService, audToCents, stripeConfig, safeCheckoutUrl } = require('./src/utils/stripe-payment');
+const { createStripeService, audToCents, stripeConfig, publishableConfig, safeCheckoutUrl } = require('./src/utils/stripe-payment');
 const { assertPaidSource, requireInternalApiKey } = require('./src/utils/payment-access');
 const promos = require('./src/utils/promo-code-store');
 const signing = new Stripe('sk_test_synthetic_fixture').webhooks;
@@ -24,7 +24,7 @@ function fixture({ total = 827, notices = {} } = {}) {
     create: async (params, options) => {
       requests.push({ params, options });
       let s = keys.get(options.idempotencyKey);
-      if (!s) { s = { id: 'cs_test_' + crypto.randomBytes(10).toString('hex'), url: 'https://checkout.stripe.com/c/pay/test_' + seq, mode: 'payment', livemode: false, client_reference_id: params.client_reference_id, metadata: params.metadata,
+      if (!s) { const sid = 'cs_test_' + crypto.randomBytes(10).toString('hex'); s = { id: sid, url: null, client_secret: sid + '_secret_' + crypto.randomBytes(10).toString('hex'), mode: 'payment', livemode: false, client_reference_id: params.client_reference_id, metadata: params.metadata,
         amount_total: params.line_items[0].price_data.unit_amount, amount_subtotal: params.line_items[0].price_data.unit_amount, currency: 'aud', payment_status: 'unpaid', status: 'open', payment_intent: null,
         line_items: { data: [{ quantity: 1, price: { ...params.line_items[0].price_data } }], has_more: false }, created: Math.floor(time / 1000) };
         sessions.set(s.id, s); keys.set(options.idempotencyKey, s); }
@@ -63,6 +63,13 @@ test('configuration fails closed and supports restricted keys without merchant d
   for (const u of ['ftp://localhost', 'https://name:pass@plsfx.ai', 'http://plsfx.ai']) assert.throws(() => stripeConfig({ ...env, PUBLIC_CHECKOUT_BASE_URL: u }));
   assert.equal(safeCheckoutUrl('https://evil.test'), null); assert.equal(safeCheckoutUrl('https://user@checkout.stripe.com'), null);
 });
+test('publishable config serves a mode-matched key and fails closed otherwise', () => {
+  assert.deepEqual(publishableConfig({ STRIPE_PUBLISHABLE_KEY: 'pk_test_synthetic', STRIPE_LIVE_MODE: 'false' }), { publishableKey: 'pk_test_synthetic', live: false });
+  assert.deepEqual(publishableConfig({ STRIPE_PUBLISHABLE_KEY: 'pk_live_synthetic', STRIPE_LIVE_MODE: 'true' }), { publishableKey: 'pk_live_synthetic', live: true });
+  for (const env of [{}, { STRIPE_PUBLISHABLE_KEY: 'sk_test_x', STRIPE_LIVE_MODE: 'false' }, { STRIPE_PUBLISHABLE_KEY: 'pk_live_x', STRIPE_LIVE_MODE: 'false' }, { STRIPE_PUBLISHABLE_KEY: 'pk_test_x', STRIPE_LIVE_MODE: 'true' }]) {
+    assert.throws(() => publishableConfig(env), { code: 'PAYMENT_NOT_CONFIGURED' });
+  }
+});
 test('upload capability, source hash, card fields and client price are checked before Stripe', async () => {
   const f = fixture();
   await assert.rejects(f.service.createCheckout({ ...f.input, uploadToken: 'wrong' }), { code: 'UPLOAD_ACCESS_DENIED' });
@@ -71,14 +78,15 @@ test('upload capability, source hash, card fields and client price are checked b
   fs.writeFileSync(path.join(f.uploadsDir, f.input.storedAs), 'changed');
   await assert.rejects(f.service.createCheckout(f.input), { code: 'SOURCE_UNAVAILABLE' }); assert.equal(f.requests.length, 0);
 });
-test('hosted session uses inclusive server amount and persisted idempotence after a lost response', async () => {
+test('embedded session uses inclusive server amount and persisted idempotence after a lost response', async () => {
   const f = fixture(); f.lose(); await assert.rejects(f.service.createCheckout(f.input));
   assert.equal(f.orders.listOrders().length, 0);
   const created = await f.service.createCheckout(f.input);
   assert.equal(f.sessions.size, 1); assert.equal(f.requests[0].options.idempotencyKey, f.requests[1].options.idempotencyKey);
   assert.deepEqual(f.requests[0].params, f.requests[1].params);
   const p = f.requests[0].params; assert.equal(p.line_items[0].price_data.unit_amount, 82700); assert.equal(p.line_items[0].price_data.tax_behavior, 'inclusive'); assert.equal(p.automatic_tax.enabled, false); assert.equal(p.adaptive_pricing.enabled, false); assert.equal(p.payment_method_types, undefined);
-  const i = f.store.getIntent(created.checkoutId); assert.equal(f.service.status(i.id, i.returnToken).resumeUrl, created.checkoutUrl);
+  assert.equal(p.ui_mode, 'embedded'); assert.equal(p.redirect_on_completion, 'never'); assert.equal(p.success_url, undefined); assert.equal(p.cancel_url, undefined);
+  const i = f.store.getIntent(created.checkoutId); assert.equal(created.clientSecret, f.sessions.get(i.sessionId).client_secret); assert.equal(f.service.status(i.id, i.returnToken).clientSecret, created.clientSecret);
 });
 test('real Stripe signature verifier rejects changed bytes before provider lookup', async () => {
   const f = fixture(); const created = await f.service.createCheckout(f.input); const i = f.store.getIntent(created.checkoutId);
@@ -98,7 +106,7 @@ test('unpaid and no-payment-required cannot fulfil; duplicate workers create one
   s.payment_status = 'paid'; s.status = 'complete'; s.payment_intent = 'pi_synthetic';
   await Promise.all(Array.from({ length: 5 }, () => f.service.handleWebhook(...f.event('checkout.session.completed', s))));
   const order = f.orders.listOrders()[0]; assert.equal(f.orders.listOrders().length, 1); assert.equal(order.status, 'pending_review'); assert.equal(f.emails.length, 3);
-  const state = f.store.getIntent(i.id); assert.equal(f.service.status(i.id, state.returnToken).resumeUrl, undefined);
+  const state = f.store.getIntent(i.id); assert.equal(f.service.status(i.id, state.returnToken).clientSecret, undefined);
   f.orders.updateOrder(order.orderId, { status: 'in_review' }); await f.service.handleWebhook(...f.event('checkout.session.expired', s)); assert.equal(f.orders.getOrder(order.orderId).status, 'in_review');
 });
 test('crash after order write before intent mapping recovers the same order', async () => {
@@ -118,7 +126,7 @@ test('paid missing source becomes visible held order; customer email failure doe
   const f = fixture({ notices: { paymentIssue: async () => ({ error: 'synthetic rejection' }) } }); const c = await f.service.createCheckout(f.input); fs.unlinkSync(path.join(f.uploadsDir, f.input.storedAs));
   await assert.rejects(f.pay(c), { code: 'NOTIFICATION_RETRY' });
   const o = f.orders.listOrders()[0]; assert.equal(o.payment.status, 'paid'); assert.equal(o.paymentReviewRequired, true); assert.equal(o.status, 'payment_review_required'); assert(f.emails.some(e => e.key === 'admin'));
-  const i = f.store.getIntent(c.checkoutId); assert.equal(f.service.status(i.id, i.returnToken).status, 'review_required'); assert.equal(f.service.status(i.id, i.returnToken).resumeUrl, undefined);
+  const i = f.store.getIntent(c.checkoutId); assert.equal(f.service.status(i.id, i.returnToken).status, 'review_required'); assert.equal(f.service.status(i.id, i.returnToken).clientSecret, undefined);
   process.env.STRIPE_ACCOUNT_ID = config.accountId; process.env.STRIPE_LIVE_MODE = 'false';
   assert.throws(() => assertPaidSource(o, o.storedAs, f.uploadsDir), { code: 'PAYMENT_REVIEW_REQUIRED' });
 });

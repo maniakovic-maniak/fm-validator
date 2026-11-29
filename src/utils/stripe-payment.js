@@ -20,6 +20,11 @@ function stripeConfig(env = process.env) {
   if (env.STRIPE_PAYMENT_METHOD_CONFIGURATION && !/^pmc_[a-zA-Z0-9]+$/.test(env.STRIPE_PAYMENT_METHOD_CONFIGURATION)) throw failure('PAYMENT_CONFIG_INVALID', 'Invalid payment method configuration.', 503);
   return { secretKey: env.STRIPE_SECRET_KEY, webhookSecret: env.STRIPE_WEBHOOK_SECRET, accountId: env.STRIPE_ACCOUNT_ID, productId: env.STRIPE_PRODUCT_ID, baseUrl: url.href.replace(/\/$/, ''), live, paymentMethodConfiguration: env.STRIPE_PAYMENT_METHOD_CONFIGURATION || null };
 }
+function publishableConfig(env = process.env) {
+  const key = env.STRIPE_PUBLISHABLE_KEY; const live = env.STRIPE_LIVE_MODE === 'true';
+  if (!key || !/^pk_(test|live)_/.test(key) || key.includes('_live_') !== live) throw failure('PAYMENT_NOT_CONFIGURED', 'Secure checkout is not configured. Contact support@plsfx.ai.', 503);
+  return { publishableKey: key, live };
+}
 function audToCents(value) {
   const cents = Math.round(value * 100);
   if (!Number.isFinite(value) || value < 10 || !Number.isSafeInteger(cents) || cents > 99999999 || Math.abs(value * 100 - cents) > 0.000001) throw failure('INVALID_AMOUNT', 'The quote is outside supported AUD payment limits. Contact support@plsfx.ai.');
@@ -31,7 +36,7 @@ function safeCheckoutUrl(value) {
 function createStripeService({ config = stripeConfig(), stripe = new Stripe(config.secretKey, { apiVersion: '2026-11-18.endive', maxNetworkRetries: 2, timeout: 20000 }), store = createCheckoutStore(), orders = defaultOrders, promos = defaultPromos, quote, notifications = {}, now = () => Date.now() } = {}) {
   const save = intent => { intent.updatedAt = now(); store.saveIntent(intent); };
   const returnUrl = i => `${config.baseUrl}/checkout/stripe-return?checkoutId=${i.id}&token=${i.returnToken}`;
-  const response = i => ({ success: true, checkoutId: i.id, checkoutUrl: ['paid', 'review_required'].includes(i.status) ? returnUrl(i) : safeCheckoutUrl(i.checkoutUrl) });
+  const response = i => ({ success: true, checkoutId: i.id, status: i.status, returnToken: i.returnToken, clientSecret: i.status === 'open' ? (i.clientSecret || null) : null });
   async function verifyAccount(newCharge = false) {
     const account = await stripe.accounts.retrieve();
     if (account.id !== config.accountId) throw failure('MERCHANT_MISMATCH', 'Payment merchant configuration does not match.', 503);
@@ -84,14 +89,14 @@ function createStripeService({ config = stripeConfig(), stripe = new Stripe(conf
       store.reservePromo(intent); store.assertSource(intent);
       intent.createAttemptedAt ||= now(); save(intent);
       const metadata = { checkout_id: intent.id, source_sha256: intent.sourceSha256, pricing_version: intent.pricingVersion };
-      const params = { mode: 'payment', ui_mode: 'hosted_page', customer_email: intent.email, client_reference_id: intent.id,
-        success_url: returnUrl(intent), cancel_url: returnUrl(intent), expires_at: intent.expiresAt,
+      const params = { mode: 'payment', ui_mode: 'embedded', redirect_on_completion: 'never', customer_email: intent.email, client_reference_id: intent.id,
+        expires_at: intent.expiresAt,
         integration_identifier: intent.integrationIdentifier, automatic_tax: { enabled: false }, adaptive_pricing: { enabled: false },
         line_items: [{ quantity: 1, price_data: { currency: 'aud', product: intent.productId, unit_amount: intent.amountCents, tax_behavior: 'inclusive' } }], metadata,
         payment_intent_data: { metadata }, ...(config.paymentMethodConfiguration ? { payment_method_configuration: config.paymentMethodConfiguration } : {}) };
       const session = await stripe.checkout.sessions.create(params, { idempotencyKey: `plsfx-checkout-${intent.id}` });
-      if (!/^cs_/.test(session.id) || !safeCheckoutUrl(session.url)) throw failure('INVALID_SESSION', 'Could not open secure checkout. Contact support@plsfx.ai.', 502);
-      intent.sessionId = session.id; intent.checkoutUrl = session.url; intent.status = 'open'; save(intent);
+      if (!/^cs_/.test(session.id) || typeof session.client_secret !== 'string' || !session.client_secret.startsWith(session.id + '_secret_')) throw failure('INVALID_SESSION', 'Could not open secure checkout. Contact support@plsfx.ai.', 502);
+      intent.sessionId = session.id; intent.clientSecret = session.client_secret; intent.status = 'open'; save(intent);
       return response(intent);
     });
   }
@@ -143,7 +148,7 @@ function createStripeService({ config = stripeConfig(), stripe = new Stripe(conf
       if (session.payment_status === 'no_payment_required') throw failure('PAYMENT_UNVERIFIED', 'A positive paid total is required.', 409);
       const failedPi = typeof session.payment_intent === 'object' && ['canceled', 'requires_payment_method'].includes(session.payment_intent?.status) && session.status === 'complete';
       intent.status = session.status === 'expired' ? 'expired' : failedPi ? 'failed' : session.status === 'complete' ? 'processing' : 'open';
-      if (safeCheckoutUrl(session.url)) intent.checkoutUrl = session.url;
+      if (typeof session.client_secret === 'string') intent.clientSecret = session.client_secret;
       save(intent);
       if (['expired', 'failed'].includes(intent.status)) store.releasePromo(intent);
       if (intent.status === 'failed') await sendNotifications(intent, intent, ['failure']);
@@ -193,7 +198,7 @@ function createStripeService({ config = stripeConfig(), stripe = new Stripe(conf
     const i = store.getIntent(id);
     if (!i || !matchesToken(token, digest(i.returnToken))) throw failure('STATUS_ACCESS_DENIED', 'Invalid payment status link.', 403);
     return { success: true, checkoutId: id, status: i.status, orderId: i.orderId || null,
-      ...(i.status === 'open' && now() < i.expiresAt * 1000 && safeCheckoutUrl(i.checkoutUrl) ? { resumeUrl: safeCheckoutUrl(i.checkoutUrl) } : {}) };
+      ...(i.status === 'open' && now() < i.expiresAt * 1000 && i.clientSecret ? { clientSecret: i.clientSecret } : {}) };
   }
   function pendingReconciliation() {
     return store.listIntents().map(i => {
@@ -210,4 +215,4 @@ function createStripeService({ config = stripeConfig(), stripe = new Stripe(conf
   }
   return { createCheckout, handleWebhook, reconcile, status, pendingReconciliation, reconcilePending, store };
 }
-module.exports = { stripeConfig, audToCents, safeCheckoutUrl, createStripeService };
+module.exports = { stripeConfig, publishableConfig, audToCents, safeCheckoutUrl, createStripeService };

@@ -457,6 +457,10 @@ app.get('/api/stripe/checkouts/:checkoutId', (req, res) => {
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
   try { res.json(getStripeService().status(req.params.checkoutId, req.query.token)); } catch (err) { paymentError(res, err); }
 });
+app.get('/api/stripe/config', (req, res) => {
+  res.set({ 'Cache-Control': 'no-store' });
+  try { res.json({ success: true, ...require('./src/utils/stripe-payment').publishableConfig() }); } catch (err) { paymentError(res, err); }
+});
 app.get('/checkout/stripe-return', (req, res) => {
   res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'" });
   res.sendFile(path.join(__dirname, 'src', 'views', 'stripe-return.html'));
