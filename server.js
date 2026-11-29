@@ -421,7 +421,7 @@ app.post('/api/unique-formulas', requireApiKey, upload.single('file'), async (re
     });
   } catch (err) {
     console.error('   \u26a0\ufe0f  Unique-formula estimate failed:', err.message);
-    res.status(500).json({ status: 'error', message: err.message || 'Could not scan the file.' });
+    res.status(err.status || 422).json({ status: 'error', code: err.code || 'UNREADABLE_FILE', message: err.status ? err.message : 'We couldn\u2019t read this file \u2014 please re-save it in Excel as .xlsx and try again, or contact support@plsfx.ai.' });
   } finally {
     if (shouldCleanup) fs.unlink(filePath, () => {});
   }

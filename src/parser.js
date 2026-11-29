@@ -269,10 +269,21 @@ function worksheetToRows(ws) {
 // never modified — fixes are surfaced in a separate report.
 async function parseWorkbook(filePath) {
   const { repairKnownVmlIssues } = require('./utils/xml-repair');
-  const repairedPath = await repairKnownVmlIssues(filePath);
 
   const workbook = new ExcelJS.Workbook();
-  await workbook.xlsx.readFile(repairedPath);
+  let repairedPath;
+  try {
+    repairedPath = await repairKnownVmlIssues(filePath);
+    await workbook.xlsx.readFile(repairedPath);
+  } catch (err) {
+    // The workbook could not be opened (corrupt, not a real .xlsx, or a
+    // structure exceljs cannot parse). Surface a friendly, actionable message
+    // instead of the raw library error; the real error is kept as `cause`.
+    throw Object.assign(
+      new Error('We couldn’t read this file. It may be corrupted or not a valid Excel workbook — please re-save it in Excel as .xlsx and try again, or email it to support@plsfx.ai.'),
+      { code: 'UNREADABLE_FILE', status: 422, cause: err }
+    );
+  }
 
   // Patch 36: text results that exceljs turned into "Invalid Date" (a date-formatted cell whose formula returns text) are
   // read back from the file, so every check and the reviewer see the real value.
