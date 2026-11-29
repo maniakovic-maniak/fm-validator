@@ -447,6 +447,7 @@ function getStripeService() {
 }
 function paymentError(res, err) {
   const status = err.status || 503;
+  if (!err.status) console.error('[stripe] unexpected payment error:', { message: err && err.message, type: err && err.type, code: err && err.code, param: err && err.param, statusCode: err && err.statusCode, stack: err && err.stack });
   return res.status(status).json({ success: false, code: err.code || 'PAYMENT_UNAVAILABLE', message: err.status ? err.message : 'Payment service temporarily unavailable. Please retry or contact support@plsfx.ai.' });
 }
 app.post('/api/submit-order', (req, res) => res.status(410).json({ success: false, code: 'LEGACY_PAYMENT_RETIRED', message: 'Please refresh the site and use secure Checkout.' }));
