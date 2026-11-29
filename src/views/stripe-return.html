@@ -1,29 +1,60 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>PLSFX payment status</title>
-<style>body{margin:0;background:#0d1526;color:#edf2fc;font:17px/1.6 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}main{max-width:610px;padding:40px}h1{line-height:1.2;font-size:32px}a{color:#9edbff}#resume{display:inline-block;padding:12px 20px;background:#86d3f4;color:#101726;border-radius:8px;font-weight:700;text-decoration:none}#resume[hidden]{display:none}.small{font-size:14px;color:#b5c3db}</style></head>
-<body><main><p class="small">PLSFX · SECURE CHECKOUT</p><h1 id="heading">Checking your payment</h1><p id="message">Please wait while we check the server's payment record.</p><p id="order"></p><p><a id="resume" hidden rel="noreferrer">Resume secure checkout</a></p><p><a href="https://plsfx.ai">Return to PLSFX</a></p><p class="small">Need help? Contact <a href="mailto:support@plsfx.ai">support@plsfx.ai</a>. Please do not pay again while your payment is processing.</p></main>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="referrer" content="no-referrer"><title>PlsFx payment status</title>
+<style>
+  :root{--ink:#16171A;--paper:#F5F4EF;--teal:#3d8b85;--teal-dk:#32736e;--muted:#5F5E5A;--faint:#9a988f;--line:rgba(22,23,26,.12)}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;
+    background:#101114;background-image:radial-gradient(1100px 600px at 50% -8%,#1d2733 0%,#141518 46%,#0d0e10 100%);
+    font-family:-apple-system,"SF Pro Text",system-ui,sans-serif;color:var(--ink);-webkit-font-smoothing:antialiased}
+  .card{background:var(--paper);border-radius:18px;max-width:420px;width:100%;padding:34px 28px 26px;text-align:center;
+    box-shadow:0 24px 60px -24px rgba(0,0,0,.6)}
+  .ring{width:58px;height:58px;border-radius:50%;background:rgba(61,139,133,.12);display:grid;place-items:center;margin:0 auto 16px}
+  .ring svg{width:28px;height:28px;color:var(--teal)}
+  .ring.wait{background:rgba(22,23,26,.06)}
+  .spin{width:28px;height:28px;border-radius:50%;border:3px solid rgba(22,23,26,.14);border-top-color:var(--teal);animation:sp .8s linear infinite}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  h1{font-family:Georgia,"Times New Roman",serif;font-weight:500;font-size:1.35rem;margin:.1rem 0 .5rem;line-height:1.2}
+  .msg{color:var(--muted);font-size:.9rem;line-height:1.55;margin:.3rem 0 .2rem}
+  .oid{display:inline-block;background:rgba(22,23,26,.05);border:1px solid var(--line);border-radius:8px;
+    font-family:"SF Mono","Courier New",monospace;font-size:.8rem;padding:.3rem .6rem;margin:.7rem 0;color:var(--ink)}
+  .oid[hidden]{display:none}
+  .home{display:inline-block;margin-top:14px;color:var(--teal-dk);font-size:.85rem;text-decoration:none;font-weight:600}
+  .home:hover{text-decoration:underline}
+  .small{font-size:.72rem;color:var(--faint);line-height:1.5;margin-top:16px}
+  .small a{color:var(--muted)}
+</style></head>
+<body>
+  <main class="card">
+    <div class="ring wait" id="ring"><div class="spin"></div></div>
+    <h1 id="heading">Confirming your payment</h1>
+    <p class="msg" id="message">One moment while we confirm your payment with our server.</p>
+    <div class="oid" id="order" hidden></div>
+    <a class="home" href="https://plsfx.ai">Return to PlsFx</a>
+    <p class="small">Need help? Contact <a href="mailto:support@plsfx.ai">support@plsfx.ai</a>. Please don't pay again while a payment is processing.</p>
+  </main>
 <script>
 'use strict';
-const params = new URLSearchParams(location.search);
-const id = params.get('checkoutId'), token = params.get('token');
-const heading = document.getElementById('heading'), message = document.getElementById('message'), order = document.getElementById('order'), resume = document.getElementById('resume');
-let count = 0;
+var CHECK = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6L9 17l-5-5"/></svg>';
+var params = new URLSearchParams(location.search);
+var id = params.get('checkoutId'), token = params.get('token');
+var ring = document.getElementById('ring'), heading = document.getElementById('heading'),
+    message = document.getElementById('message'), order = document.getElementById('order');
+var count = 0;
+function settled(ok){ ring.className = 'ring' + (ok ? '' : ' wait'); ring.innerHTML = ok ? CHECK : ''; }
 async function check() {
-  resume.hidden = true;
   try {
-    if (!/^ci_[a-f0-9]{64}$/.test(id || '') || !/^[a-f0-9]{64}$/.test(token || '')) throw Error('Invalid payment status link. Contact support@plsfx.ai.');
-    const result = await fetch('../api/stripe/checkouts/' + id + '?token=' + encodeURIComponent(token), { cache: 'no-store', referrerPolicy: 'no-referrer' });
-    const data = await result.json();
+    if (!/^ci_[a-f0-9]{64}$/.test(id || '') || !/^[a-f0-9]{64}$/.test(token || '')) throw Error('This payment link looks invalid. Contact support@plsfx.ai.');
+    var result = await fetch('../api/stripe/checkouts/' + id + '?token=' + encodeURIComponent(token), { cache: 'no-store', referrerPolicy: 'no-referrer' });
+    var data = await result.json();
     if (!result.ok || !data.success) throw Error(data.message || 'Payment status is temporarily unavailable. Contact support@plsfx.ai.');
-    order.textContent = data.orderId ? 'Order reference: ' + data.orderId : '';
-    if (data.status === 'paid') { heading.textContent = 'Payment received'; message.textContent = 'Your order has been recorded. Our team will review your model and email you with progress.'; return; }
-    if (data.status === 'review_required') { heading.textContent = 'Payment received — review needed'; message.textContent = 'We need to check your uploaded file before the review can start. Please contact support@plsfx.ai with your order reference. Please do not pay again.'; return; }
-    if (['expired', 'failed'].includes(data.status)) { heading.textContent = 'Checkout ended'; message.textContent = 'This checkout has ended without a verified successful payment. You can return to PLSFX and upload your model again.'; return; }
-    heading.textContent = data.status === 'processing' ? 'Payment processing' : 'Payment not yet confirmed';
-    message.textContent = data.status === 'processing' ? 'Stripe is processing your payment. We will email you when it is confirmed.' : 'If you left Checkout before finishing, use the secure link below to resume the same checkout.';
-    if (data.status === 'open' && data.resumeUrl) { const u = new URL(data.resumeUrl); if (u.protocol === 'https:' && u.hostname === 'checkout.stripe.com' && !u.port && !u.username && !u.password) { resume.href = u.href; resume.hidden = false; } }
-    if (++count < 20) setTimeout(check, 3000);
-  } catch (e) { heading.textContent = 'Unable to confirm payment'; message.textContent = e.message; }
+    if (data.orderId) { order.textContent = 'Order ' + data.orderId; order.hidden = false; }
+    if (data.status === 'paid') { settled(true); heading.textContent = 'Payment received'; message.textContent = 'Your audit is queued. A receipt and your full report will be emailed to you when the run completes.'; return; }
+    if (data.status === 'review_required') { settled(true); heading.textContent = 'Payment received'; message.textContent = 'Your payment is in and your order is being reviewed before the audit starts. We’ll email you shortly — no need to pay again.'; return; }
+    if (['expired', 'failed'].includes(data.status)) { settled(false); heading.textContent = 'Checkout ended'; message.textContent = 'This checkout ended without a confirmed payment. You can return to PlsFx and upload your model again.'; return; }
+    heading.textContent = data.status === 'processing' ? 'Payment processing' : 'Confirming your payment';
+    message.textContent = data.status === 'processing' ? 'Your bank is processing the payment. We’ll email you the moment it’s confirmed — you can safely close this page.' : 'One moment while we confirm your payment with our server.';
+    if (++count < 20) setTimeout(check, 3000); else { message.textContent = 'Still confirming. If you were charged, your order is safe — we’ll email you shortly. Otherwise contact support@plsfx.ai.'; }
+  } catch (e) { settled(false); heading.textContent = 'Unable to confirm payment'; message.textContent = e.message; }
 }
 check();
 </script></body></html>
