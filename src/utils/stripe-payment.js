@@ -93,7 +93,7 @@ function createStripeService({ config = stripeConfig(), stripe = new Stripe(conf
         expires_at: intent.expiresAt,
         integration_identifier: intent.integrationIdentifier, automatic_tax: { enabled: false }, adaptive_pricing: { enabled: false },
         line_items: [{ quantity: 1, price_data: { currency: 'aud', product: intent.productId, unit_amount: intent.amountCents, tax_behavior: 'inclusive' } }], metadata,
-        payment_intent_data: { metadata }, ...(config.paymentMethodConfiguration ? { payment_method_configuration: config.paymentMethodConfiguration } : {}) };
+        payment_intent_data: { metadata }, allowed_payment_method_types: ['card'] };
       const session = await stripe.checkout.sessions.create(params, { idempotencyKey: `plsfx-checkout-${intent.id}` });
       if (!/^cs_/.test(session.id) || typeof session.client_secret !== 'string' || !session.client_secret.startsWith(session.id + '_secret_')) throw failure('INVALID_SESSION', 'Could not open secure checkout. Contact support@plsfx.ai.', 502);
       intent.sessionId = session.id; intent.clientSecret = session.client_secret; intent.status = 'open'; save(intent);

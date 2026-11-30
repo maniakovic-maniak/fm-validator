@@ -84,7 +84,7 @@ test('embedded session uses inclusive server amount and persisted idempotence af
   const created = await f.service.createCheckout(f.input);
   assert.equal(f.sessions.size, 1); assert.equal(f.requests[0].options.idempotencyKey, f.requests[1].options.idempotencyKey);
   assert.deepEqual(f.requests[0].params, f.requests[1].params);
-  const p = f.requests[0].params; assert.equal(p.line_items[0].price_data.unit_amount, 82700); assert.equal(p.line_items[0].price_data.tax_behavior, 'inclusive'); assert.equal(p.automatic_tax.enabled, false); assert.equal(p.adaptive_pricing.enabled, false); assert.equal(p.payment_method_types, undefined);
+  const p = f.requests[0].params; assert.equal(p.line_items[0].price_data.unit_amount, 82700); assert.equal(p.line_items[0].price_data.tax_behavior, 'inclusive'); assert.equal(p.automatic_tax.enabled, false); assert.equal(p.adaptive_pricing.enabled, false); assert.deepEqual(p.allowed_payment_method_types, ['card']); assert.equal(p.payment_method_types, undefined);
   assert.equal(p.ui_mode, 'elements'); assert.equal(p.redirect_on_completion, undefined); assert.equal(typeof p.return_url, 'string'); assert.equal(p.success_url, undefined); assert.equal(p.cancel_url, undefined);
   const i = f.store.getIntent(created.checkoutId); assert.equal(created.clientSecret, f.sessions.get(i.sessionId).client_secret); assert.equal(f.service.status(i.id, i.returnToken).clientSecret, created.clientSecret);
 });
