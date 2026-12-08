@@ -343,7 +343,11 @@ async function sendReportReadyEmail(order) {
     console.error('   \u26a0\ufe0f  Cannot send report-ready email — order has no reportName.');
     return { error: 'No report available for this order yet.' };
   }
-  const reportPath = path.join(__dirname, '..', 'processed', path.basename(order.reportName));
+  // Dual-report: send the client-facing report when this order has one; fall back to the
+  // internal report so orders built before the dual-report change (no clientReportName) and
+  // runs where the client builder failed still send the internal report.
+  const sendName = order.clientReportName || order.reportName;
+  const reportPath = path.join(__dirname, '..', 'processed', path.basename(sendName));
   if (!fs.existsSync(reportPath)) {
     console.error(`   \u26a0\ufe0f  Cannot send report-ready email — report file not found on disk: ${reportPath}`);
     return { error: 'Report file no longer exists on disk.' };
@@ -457,7 +461,7 @@ async function sendReportReadyEmail(order) {
       subject,
       html,
       attachments: [{
-        filename: path.basename(order.reportName),
+        filename: path.basename(sendName),
         content: fs.readFileSync(reportPath),
       }],
     });

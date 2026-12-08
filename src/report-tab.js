@@ -8,6 +8,11 @@ const path = require('path');
 const fs   = require('fs');
 
 const PYTHON_SCRIPT = path.join(__dirname, 'build_report.py');
+// Client-facing report: built from the internal report just produced (the internal
+// _PROCESSED.xlsx is the richer single artifact — Issue Log, Remediation, Formula
+// Inventory, Sheet Dependency, Reasonableness — so the client builder reads it directly).
+const CLIENT_SCRIPT   = path.join(__dirname, 'build_client_report.py');
+const CLIENT_TEMPLATE = path.join(__dirname, 'templates', 'client_report_template.xlsx');
 
 async function buildReportFile(reportPath, allFlagged, allFixes, meta) {
   const {
@@ -125,6 +130,7 @@ async function buildReportFile(reportPath, allFlagged, allFixes, meta) {
   const dataPath = reportPath.replace('.xlsx', '_data.json');
   fs.writeFileSync(dataPath, JSON.stringify(payload, null, 2));
 
+  let clientReportName = null;
   try {
     // Call Python report builder. execFile (not execSync) so this doesn't
     // block Node's event loop for the whole subprocess duration —
@@ -165,6 +171,39 @@ async function buildReportFile(reportPath, allFlagged, allFixes, meta) {
     });
     const parsed = JSON.parse(result.trim());
     console.log(`   ✅ Report file built: ${path.basename(reportPath)} (${parsed.tabs} tabs, ${parsed.findings} findings)`);
+
+    // Build the client-facing report from the internal report just produced.
+    // Non-fatal: a failure here must never block delivery of the internal report —
+    // the client report simply won't be produced, and the send falls back to the
+    // internal report (notifier.js attaches clientReportName || reportName).
+    try {
+      const clientReportPath = reportPath.replace(/_PROCESSED\.xlsx$/, '_CLIENT.xlsx');
+      await new Promise((resolve, reject) => {
+        execFile(
+          'python3',
+          [CLIENT_SCRIPT, reportPath, CLIENT_TEMPLATE, clientReportPath],
+          { timeout: 120000, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 },
+          (err, stdout, stderr) => {
+            if (err) {
+              if (stderr) err.message += `\nstderr: ${stderr}`;
+              return reject(err);
+            }
+            if (stderr && stderr.trim()) {
+              console.log(`   [build_client_report.py stderr]: ${stderr.trim()}`);
+            }
+            resolve(stdout);
+          }
+        );
+      });
+      if (fs.existsSync(clientReportPath)) {
+        clientReportName = path.basename(clientReportPath);
+        console.log(`   ✅ Client report built: ${clientReportName}`);
+      } else {
+        console.error('   ⚠️  Client report builder produced no file — internal report will be sent instead.');
+      }
+    } catch (clientErr) {
+      console.error('   ⚠️  Client report build failed (non-fatal, internal report still sent):', clientErr.message);
+    }
   } catch (err) {
     console.error('   ❌ Report build error:', err.message);
     throw err;
@@ -172,6 +211,7 @@ async function buildReportFile(reportPath, allFlagged, allFixes, meta) {
     // Clean up temp data file
     if (fs.existsSync(dataPath)) fs.unlinkSync(dataPath);
   }
+  return clientReportName;
 }
 
 module.exports = { buildReportFile };

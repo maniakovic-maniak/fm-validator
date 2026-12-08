@@ -3416,7 +3416,7 @@ app.post('/api/validate', requireInternalApiKey, upload.single('file'), async (r
     const outputRegistry = (() => { try { return checkRegistryAgainstWorkbook(loadRegistryState(originalName), parsed._raw, tier0.cellScoreIndex); } catch (e) { return { status: 'none', approved_by: null, approved_on: null, outputs: 0, file: null }; } })();
     // Patch 40: the automated assessment record replaces the reviewerApproved flag (no compulsory human sign-off).
     const runRecord = (() => { try { return buildRunRecord({ originalName, provenance: runProvenance, registryState: outputRegistry, recalcCheckResult, pathChecks, batchFailures: t2Results._batchFailures || [] }); } catch (e) { console.error('   \u26a0\ufe0f  Run record failed (the highest reliance tier will not be issued):', e.message); return null; } })();
-    await buildReportFile(reportPath, allFlagged, [], {
+    const clientReportName = await buildReportFile(reportPath, allFlagged, [], {
       originalName,
       modelType,
       modelIndustry:     modelSummary.industry,
@@ -3517,6 +3517,9 @@ app.post('/api/validate', requireInternalApiKey, upload.single('file'), async (r
       const completedOrder = updateOrder(req.body.orderId, {
         runLogFilename: runLog.filename,
         reportName,
+        // Dual-report: the client-facing report built from this same run. Null if the
+        // client builder failed (non-fatal) — the send then falls back to reportName.
+        clientReportName,
         // Genuinely captured from this real run's own curated-route
         // selection - never recomputed later, since keySheets itself
         // comes from an earlier, non-deterministic LLM call
