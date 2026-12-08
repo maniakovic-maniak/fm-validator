@@ -151,19 +151,44 @@ wv=openpyxl.load_workbook(TEMPLATE, data_only=True)
 es=wb['Executive Summary']
 def S(coord,val): es[coord]=val
 
+# ---- per-model identity (model name / version / date) -------------------------------
+# The template carries the worked example's identity (title "The Bend", version "V1111",
+# filename, "five blockers", dates) as STATIC cached text on every tab. None of it is
+# model-specific unless we overwrite it, so a non-Bend report would otherwise be titled
+# "The Bend" and quote V1111. Derive the real identity from the internal report's
+# Audit Output B3 ("<model name>-<timestamp>") and compute the counts from this run.
+import re as _re, datetime as _dt
+def _derive_name(wkb):
+    nm = wkb['Audit Output'].cell(3, 2).value if 'Audit Output' in wkb.sheetnames else None
+    if not nm: return 'Financial model', None
+    raw = str(nm).strip()
+    _m = _re.search(r'[ _.-](V\d+)(?:[ _.-]|$)', raw, _re.I)
+    ver = _m.group(1).upper() if _m else None
+    s = _re.sub(r'-\d{6,}$', '', raw)                      # trailing -<upload timestamp>
+    s = _re.sub(r'\.(xlsx|xlsm|xls)$', '', s, flags=_re.I) # extension if present
+    s = _re.sub(r'_PROCESSED$', '', s, flags=_re.I)
+    s = _re.sub(r'^\d{6,8}[ _-]', '', s)                   # leading YYYYMMDD_
+    s = _re.sub(r'\s+', ' ', s.replace('_', ' ')).strip()
+    return (s or 'Financial model'), ver
+MNAME, MVER = _derive_name(wi)
+VER_DISP = MVER or 'Not separately labelled'
+_t = _dt.date.today(); TODAY = f"{_t.day} {_t:%b %Y}"
+def _numword(n):
+    w = ['zero','one','two','three','four','five','six','seven','eight','nine','ten','eleven','twelve']
+    return w[n] if 0 <= n < len(w) else str(n)
+
 rb_rcs=[r for r in RC if r['is_rb']]
 rb_open=rb_group_list  # open reliance-blocker groups, rank-sorted
 # Section 1
 S('B11','Not yet' if rb_open else 'With conditions')
 S('G11', f"{len(rb_open)} of {len(rb_rcs)}")
-# B12 verdict — computed, neutral (no hardcoded "five")
-mv=wv['Scope, Method & Definitions']['F14'].value or 'this version'
+# B12 verdict — computed, neutral (no cached version/"five"; no model-specific identity)
 if rb_open:
-    S('B12', f"The model {mv} cannot be relied on yet. Its funding, valuation, debt and "
-             f"investor return figures should not be used until the issues below are fixed and "
-             f"checked again. No one has been asked to fix them yet.")
+    S('B12', "The model cannot be relied on yet. Its funding, valuation, debt and "
+             "investor return figures should not be used until the issues below are fixed and "
+             "checked again. No one has been asked to fix them yet.")
 else:
-    S('B12', f"The model {mv} can be used with care. The matters below should still be confirmed.")
+    S('B12', "The model can be used with care. The matters below should still be confirmed.")
 # Section 2 (rows 16-19 are Funding, Valuation, Debt & covenants, Investor returns)
 sec2map={16:'Funding',17:'Valuation',18:'Debt & covenants',19:'Investor returns'}
 usemap={'Restricted':'No','Conditional':'With care','Established for stated purpose':'Yes'}
@@ -171,30 +196,64 @@ for row,area in sec2map.items():
     st=STATS[area]
     S(f'D{row}', usemap.get(st['use'],st['use']))
     S(f'E{row}', st['main'])
-# Section 4 key outputs (keep template output names in B31:B36; fill values)
-pct=lambda s: s  # already like '14.0%'
-ko_vals={'Unlevered IRR':kov.get('Unlevered IRR','Not available'),
-         'Equity IRR':kov.get('Equity IRR','Not available'),
-         'Yield on cost (exit)':kov.get('Yield on cost (exit)','Not available'),
-         'Project XNPV':'Not available','Stage-based NPV':'Not available',
-         'Debt service cover (DSCR)':'Not available'}
-KO_AREA={'Unlevered IRR':'Investor returns','Equity IRR':'Investor returns',
-         'Yield on cost (exit)':'Investor returns','Project XNPV':'Valuation',
-         'Stage-based NPV':'Valuation','Debt service cover (DSCR)':'Debt & covenants'}
-def short_f(s,n=90):
-    s=(s or '').strip(); return s if len(s)<=n else s[:n-1].rsplit(' ',1)[0]+'…'
-for row in range(31,37):
-    name=wv['Executive Summary'][f'B{row}'].value
-    S(f'B{row}',name)
-    # reported value: mirror the Headline-outputs (KeyOutputs) table so the two tabs agree.
-    # These are the model's real headline outputs (3 cross-checked against Reasonableness Review:
-    # IRR 14.0%, Equity IRR 21.3%, Yield on cost 12.6%). Production: a key-output extraction step
-    # populates these generically (the KeyOutputs equivalent of the reliance-blocker flag).
-    S(f'D{row}', wv['Executive Summary'][f'D{row}'].value)
-    S(f'E{row}', 'Not yet')  # confidence: not reviewer-verified
-    # F (why not): top reliance-blocker main issue in this output's decision area (real pipeline text)
-    st=STATS.get(KO_AREA.get(name,''),{})
-    S(f'F{row}', short_f(st.get('main','')) if st.get('main') else wv['Executive Summary'][f'F{row}'].value)
+# Section 4 - Key figures: driven by THE MODEL'S OWN Reasonableness "OUTPUT REASONABLENESS"
+# block (Metric / Value / Status), so a non-Bend model never inherits the template's cached
+# figures. Rows beyond the model's output count are blanked. (Per-output blocking cause/issue is
+# the larger generic follow-up; shown as "-" for now, never the template's cached Bend text.)
+def model_outputs(wkb):
+    outs = []
+    if 'Reasonableness Review' not in wkb.sheetnames: return outs
+    rows = list(wkb['Reasonableness Review'].iter_rows(values_only=True))
+    _start = next((i for i, r in enumerate(rows)
+                   if r and any(isinstance(c, str) and 'OUTPUT REASONABLENESS' in c.upper() for c in r)), None)
+    if _start is None: return outs
+    _hdr = next((j for j in range(_start + 1, min(_start + 4, len(rows)))
+                 if rows[j] and any(isinstance(c, str) and c.strip() == 'Metric' for c in rows[j])), None)
+    if _hdr is None: return outs
+    for r in rows[_hdr + 1:]:
+        if not r or len(r) < 3: break
+        nm, val = r[1], r[2]
+        status = r[4] if len(r) > 4 else None
+        if nm is None or val is None or str(val).strip() == '': break  # note / blank / next section
+        outs.append((str(nm).strip(), val, (str(status).strip() if status else '')))
+        if len(outs) >= 6: break
+    return outs
+_outs = model_outputs(wi)
+KO_AREA = {'Unlevered IRR': 'Investor returns', 'Equity IRR': 'Investor returns',
+           'Yield on cost (exit)': 'Investor returns', 'EBITDA margin': 'Revenue & operations',
+           'Project XNPV': 'Valuation', 'Stage-based NPV': 'Valuation',
+           'Debt service cover (DSCR)': 'Debt & covenants'}
+def short_f(s, n=90):
+    s = (s or '').strip(); return s if len(s) <= n else s[:n-1].rsplit(' ', 1)[0] + '…'
+# Exec Summary Section 4 (B31:F36)
+for _idx in range(6):
+    _row = 31 + _idx
+    if _idx < len(_outs):
+        _nm, _val, _st = _outs[_idx]
+        S(f'B{_row}', _nm); S(f'D{_row}', _val); S(f'E{_row}', 'Not yet')
+        _area = STATS.get(KO_AREA.get(_nm, ''), {})
+        S(f'F{_row}', short_f(_area.get('main', '')) if _area.get('main') else '—')
+    else:
+        for _c in 'BDEF': S(f'{_c}{_row}', None)
+# Output & Risk Map "Headline outputs": the VISIBLE table the client sees is B23:G28 (print
+# area B1:G29), fed by the hidden M22:U28 data table. Write BOTH from the per-model block so
+# neither renders the template's cached Bend figures (source/blocking shown as "-" until the
+# generic per-output blocking-link is built).
+_omko = wb['Output & Risk Map']
+for _idx in range(6):
+    _r = 23 + _idx
+    if _idx < len(_outs):
+        _nm, _val, _st = _outs[_idx]
+        # visible table B..G (Output, Reported value, Source location, Blocking matter, Confidence, Reviewer conclusion)
+        _omko.cell(_r, 2).value = _nm;  _omko.cell(_r, 3).value = _val
+        _omko.cell(_r, 4).value = '—';  _omko.cell(_r, 5).value = '—'
+        _omko.cell(_r, 6).value = 'Not established'; _omko.cell(_r, 7).value = '—'
+        # hidden data table M..U
+        _omko.cell(_r, 13).value = _nm; _omko.cell(_r, 16).value = _val
+        _omko.cell(_r, 18).value = KO_AREA.get(_nm, '—'); _omko.cell(_r, 21).value = 'Not established'
+        for _c in (14, 15, 17, 19, 20): _omko.cell(_r, _c).value = '—'
+    else:
+        for _c in list(range(2, 8)) + list(range(13, 22)): _omko.cell(_r, _c).value = None
 # Section 3 "Issues to fix first" — deterministic top-5 reliance-blocker shortlist (rows 23-27)
 def short(s,n=70):
     s=(s or '').strip(); return s if len(s)<=n else s[:n-1].rsplit(' ',1)[0]+'…'
@@ -214,9 +273,9 @@ for i in range(5):
         S(f'G{row}','Not assigned'); S(f'H{row}','Waiting for an owner')
     else:
         for col in 'BDEGH': S(f'{col}{row}', None)
-# B7 header line
-S('B7', wv['Executive Summary']['B7'].value)
-S('F11', wv['Executive Summary']['F11'].value)
+# B7 subtitle + F11 version strip — derived per-model (never the template's cached "V1111 …")
+S('B7', (f"Model version {MVER}. " if MVER else "") + "Independent review issued for management response.")
+S('F11', VER_DISP)
 
 # ---- populate RootCauses, RiskMap tables in Output & Risk Map ----
 om=wb['Output & Risk Map']
@@ -377,6 +436,105 @@ for i,f in enumerate(findings):
     s('cresp',None); s('revev',None); s('recheck',None); s('beforeafter',None); s('closed','No' if f['open'] else 'Yes'); s('open','Yes' if f['open'] else 'No')
 for row in range(AR0+len(findings),151):
     for cc in ARCOL.values(): ar.cell(row,cc).value=None
+
+# ---- Titles + footers (every tab shows the worked example's name until overwritten) ----
+for ws in wb.worksheets:
+    if isinstance(ws['B2'].value, str):     # B2 = the report title on all five tabs
+        ws['B2'] = MNAME
+    if isinstance(ws['F3'].value, str) and 'Issued' in ws['F3'].value:  # cached issue date
+        ws['F3'] = f"Issued {TODAY} for management response"
+    for _hf in ('oddHeader','oddFooter','evenHeader','evenFooter'):
+        _obj = getattr(ws, _hf, None)
+        if _obj is None: continue
+        for _pos in ('left','center','right'):
+            _p = getattr(_obj, _pos, None)
+            if _p is not None and isinstance(_p.text, str) and 'The Bend' in _p.text:
+                _p.text = _p.text.replace('The Bend', MNAME)
+
+# ---- Scope, Method & Definitions: per-model identity (version / blockers / files / dates) ----
+sc = wb['Scope, Method & Definitions']
+_nb = len(rb_group_list)
+sc['F13'] = (f"The {_numword(_nb)} reliance blocker{'' if _nb==1 else 's'} identified on the Executive Summary"
+             if _nb else "No reliance blockers were identified on the Executive Summary")
+sc['F14'] = VER_DISP
+_focus = [a for a in sorted(AREAS, key=lambda a:(-STATS[a]['open'], AREA_ORDER[a])) if STATS[a]['open'] > 0][:3]
+if _focus:
+    _fl = [a.lower() for a in _focus]
+    _fj = _fl[0] if len(_fl)==1 else ', '.join(_fl[:-1]) + ' and ' + _fl[-1]
+    sc['F16'] = f"{_fj[0].upper()+_fj[1:]}, subject to the scope and limitations stated in this report."
+sc['F17'] = MNAME
+sc['F18'] = f"{MNAME} (processed copy)"
+sc['F19'] = f"Client report prepared {TODAY}."
+sc['D51'] = TODAY
+sc['F29'] = (f"On the critical path to reliance: one of the {_numword(_nb)} blockers, or a record related to one."
+             if _nb else "On the critical path to reliance: a record related to a reliance matter.")
+sc['D52'] = TODAY
+
+# ---- Evidence & Testing: the three leaky sections, computed from THIS model's findings ----
+ev = wb['Evidence & Testing']
+def _sf(s, n=160):
+    s=(s or '').strip(); return s if len(s)<=n else s[:n-1].rsplit(' ',1)[0]+'…'
+def _idtxt(f):
+    loc=f"{f['sheet']}!{f['cell']}" if f['cell'] else (f['sheet'] or '')
+    return f['id'] + ((', '+loc) if loc and loc not in ('None','') else '')
+# (a) Priority evidence gaps — rows 12/14/16/18/20/22 from top open reliance-blocker groups
+for i, rr in enumerate([12,14,16,18,20,22]):
+    if i < len(rb_group_list):
+        pf = rb_group_list[i]['primary_f']
+        _lbl = _sf(pf['impact'] or pf['what_wrong'] or pf['finding'], 70)
+        ev.cell(rr,2).value  = f"{_lbl}\n{_idtxt(pf)}"                                        # B:D Matter
+        ev.cell(rr,5).value  = _sf(pf['what_wrong'] or pf['finding'])                         # E:H Evidence available
+        ev.cell(rr,9).value  = _sf(pf['why'] or 'Dated support showing the matter is resolved in the reviewed version.')  # I:M Evidence missing
+        ev.cell(rr,14).value = _sf(pf['fix'] or pf['finding'])                                # N:Q Next test
+    else:
+        for _c in (2,5,9,14): ev.cell(rr,_c).value=None
+# (b) Required reconciliations — rows 28-36 from reconciliation-type open findings (one per group)
+_rec_kw=('reconcil','cross-cast','cross cast','cross-check','ties to','tie to','agree to',
+         'agrees to','agree with','sum to','sums to','must equal','should equal','should agree',
+         'balance to','foots','footing','cross cast')
+_recs=[f for f in findings if f['open'] and any(k in
+        (f['finding']+' '+f['what_wrong']+' '+f['fix']+' '+f['impact']).lower() for k in _rec_kw)]
+_seen=set(); _recu=[]
+for f in sorted(_recs, key=lambda x:(-TIER_RANK[x['tier']], -fnum(x))):
+    if f['rckey'] in _seen: continue
+    _seen.add(f['rckey']); _recu.append(f)
+for i, rr in enumerate(range(28,37)):
+    if i < len(_recu):
+        f=_recu[i]
+        # rows 28-36 are single-height - keep each cell to ~1 line so it never collides with the next
+        ev.cell(rr,2).value  = _sf(f['what_wrong'] or f['finding'], 40)   # B:C Reconciliation
+        ev.cell(rr,5).value  = _sf(f['finding'] or f['impact'], 70)       # E:I Required agreement
+        ev.cell(rr,11).value = _sf(f['output_aff'] or f['da'], 22)        # K:L Output affected
+        ev.cell(rr,13).value = 'Unassigned'                              # M:N Owner (overwrites LET)
+        ev.cell(rr,15).value = 'Not started'                             # O:Q Outcome (overwrites LET)
+    else:
+        for _c in (2,5,11,13,15): ev.cell(rr,_c).value=None
+# (c) Scenario tests — rows 44/46/48 from stress/scenario open findings (one per group)
+def _is_scn(f):
+    return f['area']=='Stress' or '-S8-' in f['id'] or any(k in
+        (f['issue_type']+' '+f['workstream']+' '+f['finding']).lower()
+        for k in ('scenario','stress','sensitivit','downside','break-even','breakeven'))
+_scn=[f for f in findings if _is_scn(f)]
+_seen2=set(); _scnu=[]
+for f in sorted(_scn, key=lambda x:(-TIER_RANK[x['tier']], -fnum(x))):
+    if f['rckey'] in _seen2: continue
+    _seen2.add(f['rckey']); _scnu.append(f)
+for i, rr in enumerate([44,46,48]):
+    if i < len(_scnu):
+        f=_scnu[i]
+        _lbl=_sf(f['impact'] or f['what_wrong'] or f['finding'], 60)
+        ev.cell(rr,2).value  = f"{_lbl}\n{f['id']}"                                           # B:E Test
+        ev.cell(rr,6).value  = _sf(f['fix'] or f['finding'])                                  # F:I Input change
+        ev.cell(rr,10).value = _sf(f['output_aff'] or f['why'] or 'Key outputs affected by the scenario.')  # J:M Outputs to record
+        ev.cell(rr,14).value = 'Not run'                                                      # N:Q Result
+    else:
+        for _c in (2,6,10,14): ev.cell(rr,_c).value=None
+# off-page scaffolding: blank orphaned helper cells below the print area (rows 68+) that still
+# name the worked-example workbook, so a client scrolling the xlsx never sees it.
+for _row in ev.iter_rows(min_row=68):
+    for _cell in _row:
+        if isinstance(_cell.value, str) and 'bend' in _cell.value.lower():
+            _cell.value=None
 
 # ---- FLATTEN remaining formulas ----
 for ws in wb.worksheets:
