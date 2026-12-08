@@ -323,11 +323,11 @@ print(f'SheetDirectory: {min(len(_all_sheets),62)} sheets | Dependencies: {_w} p
 # truncate gracefully to their top N - a warning only, not a hard fail - matching the
 # existing behaviour; a fuller dynamic-sizing fix is the proper follow-up.)
 AR_CAP, RC_CAP, SD_CAP, DEP_CAP = 141, 84, 62, 100
-if len(findings) > AR_CAP:
+MAX_FINDINGS = 1000  # hard ceiling; the Action Register grows to fit up to here (below)
+if len(findings) > MAX_FINDINGS:
     sys.stderr.write(
-        f"build_client_report: {len(findings)} findings exceed the Action Register capacity of "
-        f"{AR_CAP} rows; refusing to produce a truncated client report. The internal report "
-        f"will be sent instead. (Dynamic table sizing is the fix.)\n")
+        f"build_client_report: {len(findings)} findings exceed the maximum of {MAX_FINDINGS}; "
+        f"refusing to build. The complete internal report will be sent instead.\n")
     sys.exit(5)
 for _label, _n, _cap in (("root-cause groups", len(RC), RC_CAP),
                          ("model sheets", len(_all_sheets), SD_CAP)):
@@ -343,6 +343,23 @@ ARCOL=dict(review_tier=2,issue=3,decision=4,action=5,owner=6,target=7,astatus=8,
     outcome=10,evlink=11,issue_id=12,rc_id=13,root_cause=14,prim_dup=15,prim_issue=16,
     related=17,crit=18,type=19,src_prio=20,location=21,tech=22,srckey=23,
     cresp=24,revev=25,recheck=26,beforeafter=27,closed=28,open=29)
+# Dynamic sizing: grow the Action Register to fit all findings. The template holds 141 rows
+# (10-150); beyond that, extend the table range, the print area and the row styling so no
+# finding is ever dropped. (Summary tables on Output & Risk Map keep their top-N design.)
+import copy as _copy
+from openpyxl.utils import range_boundaries as _rb, get_column_letter as _CL
+_need_last = AR0 + len(findings) - 1
+if _need_last > 150:
+    _ref = 11  # a styled mid-table data row to copy formatting from
+    for _r in range(151, _need_last + 1):
+        ar.row_dimensions[_r].height = ar.row_dimensions[_ref].height
+        for _c in range(2, 30):  # columns B..AC
+            ar.cell(_r, _c)._style = _copy.copy(ar.cell(_ref, _c)._style)
+    _tbl = ar.tables.get('ActionRegister')
+    if _tbl is not None:
+        _mc, _mr, _xc, _xr = _rb(_tbl.ref)
+        _tbl.ref = f"{_CL(_mc)}{_mr}:{_CL(_xc)}{_need_last}"
+    ar.print_area = f"$B$1:$L${_need_last}"
 def typ(f): return 'Important question' if 'Query' in f['priority'] else ('Issue' if f['priority'] in ('P1','P2') else 'Observation')
 for i,f in enumerate(findings):
     row=AR0+i
