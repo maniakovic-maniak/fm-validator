@@ -530,9 +530,9 @@ async function sendDemoRequestEmail(demoRequest) {
     console.log('   (Skipping demo request email — RESEND_API_KEY not set.)');
     return { skipped: true };
   }
-  // Fixed path, deliberately - swap this one file for the real sample
-  // report once it's ready, no code change needed.
-  const samplePath = path.join(__dirname, '..', 'assets', 'demo-report.xlsx');
+  // Fixed path, deliberately - swap this one file for a new sample report
+  // whenever it's refreshed, no code change needed (keep the .pdf extension).
+  const samplePath = path.join(__dirname, '..', 'assets', 'demo-report.pdf');
   if (!fs.existsSync(samplePath)) {
     console.error(`   \u26a0\ufe0f  Cannot send demo request email — sample report not found: ${samplePath}`);
     return { error: 'Sample report file not found on disk.' };
@@ -646,7 +646,7 @@ async function sendDemoRequestEmail(demoRequest) {
       subject,
       html,
       attachments: [{
-        filename: 'PlsFx-sample-report.xlsx',
+        filename: 'PlsFx-sample-report.pdf',
         content: fs.readFileSync(samplePath),
       }],
     });
