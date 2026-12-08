@@ -75,13 +75,26 @@ def sheet_area(sheet):
     return None
 def decision_area(f):
     a,w,t=f['area'],f['workstream'],f['issue_type']
-    def inany(*v): return a in v or w in v or t in v
-    if inany('Tax'): return 'Tax / GST'
-    if inany('Debt') or a=='Stress': return 'Debt & covenants'
-    if inany('Valuation'): return 'Valuation'
-    if inany('Equity'): return 'Investor returns'
-    if a in ('ProjectFinance','Inputs') or w=='Capex': return 'Funding'
-    if a in ('Outputs','Opex') or w in ('Revenue','Opex'): return 'Revenue & operations'
+    def has(*v): return a in v or w in v or t in v
+    # A specific business signal from EITHER the area or the workstream wins first,
+    # so a finding tagged with a generic area (e.g. ProjectFinance) is placed by what
+    # it is actually about (its workstream) rather than dumped wholesale into Funding.
+    # This stops a governance-heavy, non-property model collapsing most findings into
+    # one area; it stays deterministic and model-agnostic (no per-model-type taxonomy).
+    if has('Tax'): return 'Tax / GST'
+    if has('Debt') or a=='Stress': return 'Debt & covenants'
+    if has('Valuation'): return 'Valuation'
+    if has('Equity'): return 'Investor returns'
+    if has('Capex'): return 'Funding'
+    if has('Revenue','Opex'): return 'Revenue & operations'
+    # Governance / documentation / structure / integration / linkage are model-integrity
+    # concerns, not a business-output area — this is where the bulk of a governance-heavy
+    # model (e.g. a regulated utility) correctly lands rather than inflating Funding.
+    if has('Governance','Documentation','Structure','Integration','Linkage','Reasonableness'):
+        return 'Model integrity'
+    if a=='Outputs': return 'Revenue & operations'
+    # generic funding/inputs with no business signal: route by sheet, else Funding
+    if a in ('ProjectFinance','Inputs'): return sheet_area(f['sheet']) or 'Funding'
     return sheet_area(f['sheet']) or 'Model integrity'
 def reliance_blocker(f):
     # Deterministic pipeline flag (Mik, 8 Dec): an escalated issue that undermines a key output.
