@@ -314,6 +314,29 @@ for i in range(_w,100):
     for c in range(2,6): om.cell(DEP0+i,c).value=None
 print(f'SheetDirectory: {min(len(_all_sheets),62)} sheets | Dependencies: {_w} pairs')
 
+# ---- Overflow safeguard ----------------------------------------------------------
+# The template's tables are fixed-size (Action Register 141 rows, RootCauses 84,
+# SheetDirectory 62, Dependencies 100). The Action Register is the client's actionable
+# findings list - it must NEVER silently drop findings. If a model has more findings than
+# the table can hold, fail loudly: report-tab.js's try/catch then falls back to sending the
+# complete internal report rather than a truncated client one. (The summary tables below
+# truncate gracefully to their top N - a warning only, not a hard fail - matching the
+# existing behaviour; a fuller dynamic-sizing fix is the proper follow-up.)
+AR_CAP, RC_CAP, SD_CAP, DEP_CAP = 141, 84, 62, 100
+if len(findings) > AR_CAP:
+    sys.stderr.write(
+        f"build_client_report: {len(findings)} findings exceed the Action Register capacity of "
+        f"{AR_CAP} rows; refusing to produce a truncated client report. The internal report "
+        f"will be sent instead. (Dynamic table sizing is the fix.)\n")
+    sys.exit(5)
+for _label, _n, _cap in (("root-cause groups", len(RC), RC_CAP),
+                         ("model sheets", len(_all_sheets), SD_CAP)):
+    if _n > _cap:
+        sys.stderr.write(f"build_client_report: note - {_n} {_label} exceed the {_cap}-row "
+                         f"summary table; showing the top {_cap}.\n")
+if _w >= DEP_CAP:
+    sys.stderr.write(f"build_client_report: note - dependency list capped at {DEP_CAP} pairs.\n")
+
 # ---- ActionRegister (reuse v1 logic) ----
 ar=wb['Action Register']; AR0=10
 ARCOL=dict(review_tier=2,issue=3,decision=4,action=5,owner=6,target=7,astatus=8,vstatus=9,
