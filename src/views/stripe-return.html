@@ -15,11 +15,12 @@
   @keyframes sp{to{transform:rotate(360deg)}}
   h1{font-family:Georgia,"Times New Roman",serif;font-weight:500;font-size:1.35rem;margin:.1rem 0 .5rem;line-height:1.2}
   .msg{color:var(--muted);font-size:.9rem;line-height:1.55;margin:.3rem 0 .2rem}
-  .oid{display:inline-block;background:rgba(22,23,26,.05);border:1px solid var(--line);border-radius:8px;
-    font-family:"SF Mono","Courier New",monospace;font-size:.8rem;padding:.3rem .6rem;margin:.7rem 0;color:var(--ink)}
+  .oid{display:block;width:fit-content;background:rgba(22,23,26,.05);border:1px solid var(--line);border-radius:8px;
+    font-family:"SF Mono","Courier New",monospace;font-size:.8rem;padding:.3rem .6rem;margin:.7rem auto;color:var(--ink)}
   .oid[hidden]{display:none}
-  .home{display:inline-block;margin-top:14px;color:var(--teal-dk);font-size:.85rem;text-decoration:none;font-weight:600}
-  .home:hover{text-decoration:underline}
+  .home{display:inline-block;margin-top:18px;background:var(--teal);color:#fff;font-size:.9rem;font-weight:600;
+    text-decoration:none;padding:11px 26px;border-radius:10px;transition:background .15s ease}
+  .home:hover{background:var(--teal-dk)}
   .small{font-size:.72rem;color:var(--faint);line-height:1.5;margin-top:16px}
   .small a{color:var(--muted)}
 </style></head>
