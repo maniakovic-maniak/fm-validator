@@ -99,6 +99,10 @@
   .action-icon:hover:not(:disabled) { background: var(--surface); border-color: var(--border-strong); color: var(--text); }
   .action-icon:disabled { opacity: 0.3; cursor: not-allowed; }
   .action-icon--sending:disabled { opacity: 1; cursor: wait; }
+  .action-icon--client { background: var(--accent-bg); border-color: #bcd9f2; color: var(--accent-text); position: relative; }
+  .action-icon--client:hover:not(:disabled) { background: var(--accent-bg); border-color: var(--accent-text); color: var(--accent-text); }
+  .ribbon { position: absolute; top: -7px; right: -7px; background: var(--accent-text); color: #fff; font-family: 'DM Sans', sans-serif; font-size: 7.5px; font-weight: 700; letter-spacing: .04em; padding: 1px 4px; border-radius: 99px; pointer-events: none; }
+  .action-icon--client:disabled .ribbon { display: none; }
   .log-modal-overlay {
     display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.4);
     align-items: center; justify-content: center; z-index: 100;
@@ -449,10 +453,12 @@
   const ICON_EMAIL = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M4 6l8 7 8-7"/></svg>';
   const ICON_PARTNER_REVIEW = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3H5a2 2 0 00-2 2v4"/><path d="M15 3h4a2 2 0 012 2v4"/><path d="M9 21H5a2 2 0 01-2-2v-4"/><path d="M15 21h4a2 2 0 002-2v-4"/></svg>';
   const ICON_CLEAR_HOLD = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 01-2 2H5a2 2 0 01-2-2V5a2 2 0 012-2h11"/></svg>';
+  const ICON_CLIENT = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/><path d="M12 18v-6M9 15l3 3 3-3"/></svg>';
 
   function actionItemsCell(order) {
     const hasLog = !!order.runLogFilename;
     const hasReport = !!order.reportName;
+    const hasClient = !!order.clientReportName;
     // Held orders keep view/download/partner-review available - a human needs to be
     // able to open the report to actually review it - only sending to the client is
     // blocked until the hold is cleared.
@@ -462,7 +468,8 @@
     return `
       <div class="action-icons">
         <button class="action-icon" ${hasLog ? `onclick="viewLog('${order.orderId}')"` : 'disabled'} title="View log">${ICON_LOG}</button>
-        <button class="action-icon" ${hasReport ? `onclick="downloadReport('${order.orderId}')"` : 'disabled'} title="Download report">${ICON_DOWNLOAD}</button>
+        <button class="action-icon" ${hasReport ? `onclick="downloadReport('${order.orderId}')"` : 'disabled'} title="Download internal report (full audit)">${ICON_DOWNLOAD}</button>
+        <button class="action-icon action-icon--client" ${hasClient ? `onclick="downloadClientReport('${order.orderId}')"` : 'disabled'} title="Download client report (the 5-tab file the customer receives)"><span class="ribbon">NEW</span>${ICON_CLIENT}</button>
         <button class="action-icon${sending ? ' action-icon--sending' : ''}" data-send-order="${escapeHtml(order.orderId)}" ${canSend ? `onclick="sendReportEmail('${order.orderId}')"` : 'disabled'} title="${escapeHtml(sending ? 'Sending…' : sendTitle)}" aria-label="${escapeHtml(sending ? 'Sending…' : sendTitle)}" aria-busy="${sending}">${sending ? 'Sending…' : ICON_EMAIL}</button>
         <button class="action-icon" ${hasReport ? `onclick="triggerPartnerReview('${order.orderId}')"` : 'disabled'} title="Request Partner Review">${ICON_PARTNER_REVIEW}</button>
         ${order.held ? `<button class="action-icon" onclick="clearHold('${order.orderId}')" title="${escapeHtml(sendTitle)} — click to review and clear">${ICON_CLEAR_HOLD}</button>` : ''}
@@ -482,8 +489,13 @@
   }
 
   function downloadReport(orderId) {
-    if (!confirm('Download the report for this order?')) return;
+    if (!confirm('Download the internal report (full audit) for this order?')) return;
     window.location.href = `api/download-report/${orderId}`;
+  }
+
+  function downloadClientReport(orderId) {
+    if (!confirm('Download the client report — the 5-tab file the customer receives — for this order?')) return;
+    window.location.href = `api/download-client-report/${orderId}`;
   }
 
   async function clearHold(orderId) {

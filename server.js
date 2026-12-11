@@ -562,6 +562,21 @@ app.get('/api/download-report/:orderId', requireInternalApiKey, (req, res) => {
   return res.status(404).json({ error: 'Report file no longer exists on disk (local reports are removed after the 30-day retention period).' });
 });
 
+// Client-facing report (the 5-tab, formula-free file). Separate from the internal
+// report above so admins can preview exactly what the customer receives.
+app.get('/api/download-client-report/:orderId', requireInternalApiKey, (req, res) => {
+  const order = getOrder(req.params.orderId);
+  if (!order || !order.clientReportName) {
+    return res.status(404).json({ error: 'No client report available for this order yet.' });
+  }
+  const safeFilename = path.basename(order.clientReportName);
+  const reportPath = path.join(__dirname, 'processed', safeFilename);
+  if (fs.existsSync(reportPath)) {
+    return res.download(reportPath, safeFilename);
+  }
+  return res.status(404).json({ error: 'Client report file no longer exists on disk (local reports are removed after the 30-day retention period).' });
+});
+
 app.post('/api/send-report-email/:orderId', requireInternalApiKey, async (req, res) => {
   const order = getOrder(req.params.orderId);
   if (!order) {

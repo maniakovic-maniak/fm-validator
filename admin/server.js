@@ -300,6 +300,24 @@ app.get('/api/download-report/:orderId', async (req, res) => {
   }
 });
 
+// Client report download - proxies the main app's client-report endpoint, same shape.
+app.get('/api/download-client-report/:orderId', async (req, res) => {
+  try {
+    const response = await mainFetch(`${MAIN_APP_URL}/api/download-client-report/${req.params.orderId}`);
+    const contentType = response.headers.get('content-type') || '';
+    if (!response.ok) {
+      const data = await response.json();
+      return res.status(response.status).json(data);
+    }
+    res.set('Content-Disposition', response.headers.get('content-disposition') || 'attachment');
+    res.set('Content-Type', contentType || 'application/octet-stream');
+    const buffer = Buffer.from(await response.arrayBuffer());
+    res.send(buffer);
+  } catch (err) {
+    res.status(502).json({ error: 'Could not reach the validation pipeline.' });
+  }
+});
+
 app.get('/api/nurse-report/latest', (req, res) => {
   try {
     const p = path.join(__dirname, '..', 'data', 'nurse-reports', 'latest.json');
