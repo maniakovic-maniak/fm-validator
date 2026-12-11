@@ -558,5 +558,25 @@ for ws in wb.worksheets:
             if isinstance(v,ArrayFormula) or (isinstance(v,str) and v.startswith('=')):
                 cell.value=wsv[cell.coordinate].value
 wb.save(OUT)
+
+# openpyxl writes drawing relationship targets as ABSOLUTE paths (/xl/media/...,
+# /xl/charts/...). Excel silently refuses to render a drawing whose image/chart
+# target is absolute, so the PlsFx logo and the Executive Summary chart vanish in
+# Excel (LibreOffice tolerates it). The signed-off template uses relative targets
+# (../media/..., ../charts/...), which Excel renders - so rewrite the drawing rels
+# back to that form. Drawing rels live at xl/drawings/_rels/, so /xl/ -> ../ .
+def _fix_drawing_rels(xlsx_path):
+    import zipfile, re, os
+    tmp = xlsx_path + '.relfix'
+    with zipfile.ZipFile(xlsx_path, 'r') as zin:
+        infos = zin.infolist()
+        with zipfile.ZipFile(tmp, 'w', zipfile.ZIP_DEFLATED) as zout:
+            for info in infos:
+                data = zin.read(info.filename)
+                if info.filename.startswith('xl/drawings/_rels/') and info.filename.endswith('.rels'):
+                    data = re.sub(rb'Target="/xl/', b'Target="../', data)
+                zout.writestr(info, data)
+    os.replace(tmp, xlsx_path)
+_fix_drawing_rels(OUT)
 print('saved',OUT)
 print('Section2:',{a:(STATS[a]['use'],STATS[a]['rb'],STATS[a]['sig']) for a in AREAS})
